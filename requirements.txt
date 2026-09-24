@@ -1,0 +1,12 @@
+# Dependencies for running the search app only (search/info/stats).
+# Database-building tools and tests are not part of this repository, so
+# their dependencies (pandas, scikit-learn, scipy, ord-schema, py7zr,
+# huggingface_hub, pytest) are intentionally left out.
+rdkit>=2023.9.1
+Pillow>=10.0  # RDKit Chem.Draw -- 2D-структура молекули в консолі
+networkx>=3.2
+numpy>=1.26
+torch>=2.1
+tqdm>=4.66
+rich>=13.7
+PyYAML>=6.0

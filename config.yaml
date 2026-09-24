@@ -1,0 +1,132 @@
+# ChemPath configuration
+# Change values here instead of editing code. Sections below are grouped by
+# subsystem; each carries a short note on what it affects.
+
+paths:
+  data_dir: "data"
+  # data/product/ is the runtime data bundle: database + graph + embedding
+  # caches. It is not included in this repository (too large for plain git) --
+  # see the "Data" section in README.md for how to obtain it.
+  product_dir: "data/product"
+  processed_dir: "data/product"   # legacy alias for product_dir, kept for compatibility
+  db_file: "data/product/chempath.sqlite3"
+  graph_cache: "data/product/graph.gpickle"
+  fingerprint_cache: "data/product/fingerprints.npz"
+  neural_embedding_cache: "data/product/neural_embeddings.npz"
+
+# ---------------------------------------------------------------------------
+# Embedding similarity. blend_weight is the only setting a normal run reads
+# (fingerprint_cache/neural_embedding_cache are loaded as-is from the data
+# bundle). Fingerprint radius/n_bits and the neural autoencoder's
+# architecture/training hyperparameters (hidden_dim, epochs, learning_rate,
+# etc.) only matter when embeddings are rebuilt from scratch -- the same
+# build-only category as autoencoder_checkpoint.pt, which for that reason
+# is likewise not part of this repository's data bundle. Rebuilding is not
+# supported by the tooling shipped here.
+# ---------------------------------------------------------------------------
+embedding:
+  neural:
+    blend_weight: 0.4   # 0 = fingerprint similarity only, 1 = neural embedding only
+
+# ---------------------------------------------------------------------------
+# Path search: bidirectional BFS reachability check + Yen's k-shortest-paths.
+# ---------------------------------------------------------------------------
+search:
+  max_path_length: 8        # longest reaction chain to consider
+  max_paths_returned: 10    # candidate routes to search for
+  min_paths_shown: 3        # always show at least this many (if found)
+  route_score_ratio_threshold: 0.6   # show more routes while score/top_score stays above this
+  bidirectional: true
+  max_search_seconds: 180             # timeout for one search call
+  max_yen_iterations: 15000           # or this many candidates examined, whichever comes first
+  max_hypothesis_search_seconds: 120  # separate budget for ChemPredict's gap reconstruction
+
+# ---------------------------------------------------------------------------
+# Hub-molecule penalty. Water, O2, H2, HCl, NaOH, etc. appear in a huge
+# share of all reactions and would otherwise create chemically meaningless
+# "shortcuts" through them.
+# ---------------------------------------------------------------------------
+hub_detection:
+  degree_percentile: 99       # a node counts as a hub above this graph-degree percentile...
+  min_degree_threshold: 200   # ...and at least this many edges in absolute terms
+  hub_penalty: 5.0             # extra path cost for traversing a hub (normal edge cost ~1.0-3.0)
+
+# ---------------------------------------------------------------------------
+# ChemRank route scoring formula:
+#   Score = alpha*EmbeddingSimilarity + beta*StructuralSimilarity
+#         + gamma*ReactionSimilarity + delta*PathLengthPenalty
+#         + epsilon*ReactionFrequency + zeta*ChemicalConstraints
+#         + theta*SeverityScore
+# alpha..theta must sum to ~1.0 (validate_config() warns if not).
+# These weights were tuned empirically against holdout evaluation runs --
+# change deliberately, one value at a time, and re-run evaluation after.
+# ---------------------------------------------------------------------------
+scoring:
+  alpha_embedding_similarity: 0.20
+  beta_structural_similarity: 0.15
+  gamma_reaction_similarity: 0.07
+  delta_path_length_penalty: 0.16
+  epsilon_reaction_frequency: 0.13
+  zeta_chemical_constraints: 0.19
+  theta_severity_score: 0.10
+  # DirectPathBonus: multiplicative bonus (not part of the sum above) applied
+  # to single-step, non-hypothesis routes whose chemical_constraints_score is
+  # at least eta_direct_path_bonus_min_constraints.
+  eta_direct_path_bonus: 0.12
+  eta_direct_path_bonus_min_constraints: 0.5
+
+# ---------------------------------------------------------------------------
+# ChemPredict: hypothesis generation for reaction steps missing from the
+# database, based on nearest neighbors in embedding space.
+# ---------------------------------------------------------------------------
+predict:
+  top_k_neighbors: 8            # nearest neighbors to consider in embedding space
+  min_similarity: 0.35          # below this, a hypothesis is discarded
+  max_hypotheses_per_gap: 5     # candidate hypotheses per graph gap
+  max_hypothesis_hops: 2        # how many hypothesis "hops" are allowed
+  min_structural_overlap: 0.25  # minimum MCS overlap (0..1) between query and analog molecule
+  # Hypotheses are always generated, even when a real path already exists;
+  # layers.hypothesis_layer_cap below keeps them from outranking real routes.
+  force_always_generate: true
+
+predict_confidence:
+  min_confidence_hard: 0.3    # hypotheses below this confidence are discarded outright
+  min_confidence_soft: 0.5    # [min_confidence_hard, min_confidence_soft) accepted only if checks pass
+  min_overlap_for_soft_band: 0.35
+  atom_balance_penalty: 0.5           # unexplained carbon-count mismatch
+  functional_group_penalty: 0.6       # too many functional groups changed at once
+  nitrogen_source_penalty: 0.5        # nitrogen appears with no known donor
+  dehalogenation_source_penalty: 0.4  # halogen disappears with no known reagent
+  atom_balance_carbon_tolerance: 2
+  functional_group_delta_budget: 4
+
+# ---------------------------------------------------------------------------
+# Additional chemistry-aware ChemRank signals (scaffold/mass-ratio checks,
+# protecting-group and canonical-intermediate bonuses).
+# ---------------------------------------------------------------------------
+chemrank_advanced:
+  a3_pair_mass_ratio_threshold: 0.3
+  a3_pair_carbon_ratio_threshold: 0.3
+  a3_min_shared_scaffold_atoms: 4
+  a3_mcs_timeout_seconds: 1
+  c7_protecting_group_bonus: 1.15
+  b6_canonical_intermediate_bonus: 1.05
+  c8_hypothesis_gap_factor: 0.05
+
+# ---------------------------------------------------------------------------
+# Severity score for questionable reaction steps (0..1, 1.0 = no red flags).
+# Feeds theta_severity_score in scoring: above -- do not tune independently
+# of it.
+# ---------------------------------------------------------------------------
+severity:
+  hard_block_severity: 0.05               # step through a disallowed node (bare ion / solvent trap)
+  scaffold_mismatch_severity: 0.10        # confirmed scaffold break
+  combustion_intermediate_severity: 0.10  # combustion/pyrolysis as an intermediate step
+
+# ---------------------------------------------------------------------------
+# FACT / TEMPLATE / HYPOTHESIS layers. No route containing a HYPOTHESIS step
+# can score above this ceiling, regardless of how well the rest of the
+# formula rates it.
+# ---------------------------------------------------------------------------
+layers:
+  hypothesis_layer_cap: 0.70
