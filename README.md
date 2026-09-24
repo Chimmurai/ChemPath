@@ -55,24 +55,25 @@ first (see below), or the app will report missing files on first run.
 
 ## Data
 
-The app needs four files in `data/product/`:
+The app needs four files in `data/product/`, distributed separately as the
+[`Chimmurai/ChemPath-Data`](https://huggingface.co/datasets/Chimmurai/ChemPath-Data)
+dataset on Hugging Face (~4.1 GB total, CC-BY-4.0):
 
-| File | Purpose |
-|---|---|
-| `chempath.sqlite3` | Molecule and reaction database |
-| `graph.gpickle` | Prebuilt reaction graph (NetworkX) |
-| `neural_embeddings.npz` | Precomputed molecule embeddings |
-| `fingerprints.npz` | Precomputed molecular fingerprints |
+| File | Purpose | Size |
+|---|---|---|
+| `chempath.sqlite3` | Molecule and reaction database | ~2.07 GB |
+| `graph.gpickle` | Prebuilt reaction graph (NetworkX) | ~1.55 GB |
+| `neural_embeddings.npz` | Precomputed molecule embeddings | ~375 MB |
+| `fingerprints.npz` | Precomputed molecular fingerprints | ~101 MB |
 
-These are distributed as a single bundle (not through git — they are too
-large for a normal repository). Download them and place them under
-`data/product/` before running the app:
+These are not tracked by git (too large for a normal repository — see
+`.gitignore`). Download them and place them under `data/product/` before
+running the app:
 
 ```bash
-huggingface-cli download <repo> --repo-type dataset --local-dir data/product
+huggingface-cli download Chimmurai/ChemPath-Data --repo-type dataset --local-dir data/product
 ```
 
-(Replace `<repo>` with wherever the maintainer has published the bundle.)
 Without these files, `python main.py` will start against an empty
 database instead of failing outright — place the files first, then run
 the app.
