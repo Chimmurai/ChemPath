@@ -1,12 +1,7 @@
-# Dependencies for running the search app only (search/info/stats).
-# Database-building tools and tests are not part of this repository, so
-# their dependencies (pandas, scikit-learn, scipy, ord-schema, py7zr,
-# huggingface_hub, pytest) are intentionally left out.
+# ChemPath search application. Nothing else is needed to run it:
+# no PyTorch (the neural vectors are read from the data files), no pandas/scipy, no network libraries.
 rdkit>=2023.9.1
-Pillow>=10.0  # RDKit Chem.Draw -- 2D-структура молекули в консолі
-networkx>=3.2
-numpy>=1.26
-torch>=2.1
-tqdm>=4.66
-rich>=13.7
+numpy>=1.26,<3
+networkx>=3.2,<4
 PyYAML>=6.0
+rich>=13.7

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""
-Точка входу ChemPath.
+"""ChemPath entry point.
 
-Запуск:
-    python main.py
+    python main.py              interactive menu
+    python main.py A B          one search: route from substance A to substance B
 """
+import sys
+
 from chempath.cli import main
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

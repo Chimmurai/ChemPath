@@ -1,2 +1,1 @@
-"""ChemPath — інтелектуальна система побудови та доповнення графів хімічних реакцій."""
-__version__ = "0.1.0"
+"""ChemPath: search for synthesis routes between two substances in a graph of known reactions."""

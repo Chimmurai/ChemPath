@@ -1,27 +1,15 @@
+"""chemdata.functional_groups: SMARTS-based counts of functional groups.
+
+Used by ChemPredict (how many groups change in a hypothetical step, is there a
+nitrogen donor or a reducing agent) and by ChemRank (what changes in a step,
+protecting groups).
 """
-chemdata.functional_groups
--------------------------------
-Lightweight SMARTS-based detector for common functional groups. Used to:
-
-  - flag a hypothesis step where too many functional groups appear or
-    disappear at once -- a real one-step transformation almost always
-    changes only 1-2 functional groups, not many simultaneously;
-  - check that a step introducing a new nitrogen atom is backed by a
-    known nitrogen-donor reagent (NH2OH, HNO3, NH3, N2H4, etc.) rather
-    than the nitrogen simply appearing "from nowhere".
-
-Not intended to be a complete or rigorous classifier of organic
-chemistry (that would be a much larger undertaking) -- just enough to
-catch the most obvious cases."""
 from __future__ import annotations
 
 from typing import Dict, Optional
 
 from rdkit import Chem
 
-# Intentionally not exhaustive -- covers the functional groups that come up
-# most often in route validation (amides, esters, oximes, nitro/hydrazine
-# derivatives, etc.), not all of organic chemistry.
 FUNCTIONAL_GROUP_SMARTS: Dict[str, str] = {
     "carboxylic_acid": "[CX3](=O)[OX2H1]",
     "ester": "[#6][CX3](=O)[OX2H0][#6]",
@@ -44,17 +32,8 @@ FUNCTIONAL_GROUP_SMARTS: Dict[str, str] = {
     "nitrate_ester": "[OX2][NX3](=O)=O",
     "carbamate": "[NX3][CX3](=O)[OX2]",
 }
-
 _COMPILED = {name: Chem.MolFromSmarts(smarts) for name, smarts in FUNCTIONAL_GROUP_SMARTS.items()}
 
-# Protecting groups add well-documented, predictable mass (Boc ~+100 g/mol,
-# Cbz ~+134, Fmoc ~+222, Ac ~+42) and shouldn't be penalized as harshly as an
-# arbitrary mass/carbon jump -- protection/deprotection of an amine or
-# alcohol is one of the most common single-step reactions in preparative
-# chemistry. The patterns look for each group's characteristic tail (t-Bu
-# carbamate/carbonate, benzyl carbamate, fluorenyl carbamate, acetyl
-# ester/amide) rather than trying to be an exhaustive classifier of every
-# possible protecting group.
 PROTECTING_GROUP_SMARTS: Dict[str, str] = {
     "boc": "[NX3,OX2][CX3](=O)[OX2]C(C)(C)C",
     "cbz": "[NX3,OX2][CX3](=O)[OX2]Cc1ccccc1",
@@ -64,111 +43,68 @@ PROTECTING_GROUP_SMARTS: Dict[str, str] = {
 _PROTECTING_GROUP_COMPILED = {
     name: Chem.MolFromSmarts(smarts) for name, smarts in PROTECTING_GROUP_SMARTS.items()
 }
-# Орієнтовна маса, яку типово додає/забирає кожна захисна група (г/моль) --
-# використовується лише як груба оцінка "чи пояснює захисна група цей
-# стрибок маси", не для точного балансу.
-PROTECTING_GROUP_APPROX_MASS = {
-    "boc": 100.0,
-    "cbz": 134.0,
-    "fmoc": 222.0,
-    "acetyl": 42.0,
-}
 
-# Reagents that are known sources of halogen reduction/removal -- if a
-# hypothesis step removes a halogen from a molecule without any of these
-# among the accompanying reagents/products, the halogen most likely was not
-# chemically removed at all; the product was probably just copied from an
-# analogous reaction by mistake.
-DEHALOGENATION_SOURCE_SMARTS = [
-    "[Pd]",                # гідрогеноліз (H2/Pd-C)
-    "[Zn]",                # цинк (напр. Zn/AcOH)
-    "[Mg]",                # магній (напр. Гриньяр з подальшим протонуванням)
-    "[Ni]",                # Ренєй-нікель
-    "[BH4-]",               # NaBH4/LiBH4
-    "[AlH4-]",              # LiAlH4
-    "[Sn]",                 # олово (радикальне дегалогенування)
-]
+# A metal or hydride that can remove a halogen; without one a "lost" halogen is suspicious.
+DEHALOGENATION_SOURCE_SMARTS = ["[Pd]", "[Zn]", "[Mg]", "[Ni]", "[BH4-]", "[AlH4-]", "[Sn]"]
 _DEHALOGENATION_SOURCE_COMPILED = [Chem.MolFromSmarts(s) for s in DEHALOGENATION_SOURCE_SMARTS]
 
-
-def protecting_group_counts(smiles: Optional[str]) -> Dict[str, int]:
-    """Кількість збігів кожного патерну захисної групи (0, якщо немає або
-    SMILES невалідний)."""
-    counts = {name: 0 for name in PROTECTING_GROUP_SMARTS}
-    if not smiles:
-        return counts
-    mol = Chem.MolFromSmiles(smiles)
-    if mol is None:
-        return counts
-    for name, pattern in _PROTECTING_GROUP_COMPILED.items():
-        if pattern is not None:
-            counts[name] = len(mol.GetSubstructMatches(pattern))
-    return counts
-
-
-def has_dehalogenation_source(smiles: Optional[str]) -> bool:
-    """Чи відповідає молекула одному з відомих реагентів-джерел
-    відновлення/зняття галогену (Pd, Zn, Mg, Ni, гідридні відновники)."""
-    if not smiles:
-        return False
-    mol = Chem.MolFromSmiles(smiles)
-    if mol is None:
-        return False
-    return any(
-        pattern is not None and mol.HasSubstructMatch(pattern)
-        for pattern in _DEHALOGENATION_SOURCE_COMPILED
-    )
-
-# Nitrogen-donor reagents -- if a step introduces a new nitrogen atom into
-# the scaffold, one of the co-reagents should match one of these patterns;
-# otherwise the nitrogen appeared "from nowhere" (a typical sign of a
-# product mistakenly copied from an analogous reaction).
+# A known nitrogen donor (ammonia-like amine, hydrazine, hydroxylamine, nitrate, nitrile).
 NITROGEN_SOURCE_SMARTS = [
-    "[NX3;H2,H3]",   # аміак (NH3) / первинний амін-подібний донор
-    "[NX3][NX3]",    # гідразин (N2H4 і похідні)
-    "[NX3][OX2H]",   # гідроксиламін (NH2OH)
-    "[NX3+](=O)[O-]",  # нітратна/нітритна кислота (джерело NO2/NO3)
-    "[NX1]#[CX2]",   # ціанід/нітрил як джерело азоту (напр. синтез Штрекера)
+    "[NX3;H2,H3]",
+    "[NX3][NX3]",
+    "[NX3][OX2H]",
+    "[NX3+](=O)[O-]",
+    "[NX1]#[CX2]",
 ]
 _NITROGEN_SOURCE_COMPILED = [Chem.MolFromSmarts(s) for s in NITROGEN_SOURCE_SMARTS]
 
 
-def functional_group_counts(smiles: Optional[str]) -> Dict[str, int]:
-    """Кількість збігів кожного паттерну у молекулі (0, якщо немає або
-    SMILES невалідний)."""
-    counts = {name: 0 for name in FUNCTIONAL_GROUP_SMARTS}
+def _count_matches(smiles: Optional[str], patterns: Dict[str, "Chem.Mol"]) -> Dict[str, int]:
+    """Number of substructure matches per named pattern; all zeros for empty or unparsable SMILES."""
+    counts = {name: 0 for name in patterns}
     if not smiles:
         return counts
     mol = Chem.MolFromSmiles(smiles)
     if mol is None:
         return counts
-    for name, pattern in _COMPILED.items():
+    for name, pattern in patterns.items():
         if pattern is not None:
             counts[name] = len(mol.GetSubstructMatches(pattern))
     return counts
 
 
+def _matches_any(smiles: Optional[str], patterns: list) -> bool:
+    """True if the molecule contains at least one of the compiled patterns."""
+    if not smiles:
+        return False
+    mol = Chem.MolFromSmiles(smiles)
+    if mol is None:
+        return False
+    return any(pattern is not None and mol.HasSubstructMatch(pattern) for pattern in patterns)
+
+
+def functional_group_counts(smiles: Optional[str]) -> Dict[str, int]:
+    """Count of each functional group (keys of FUNCTIONAL_GROUP_SMARTS) in a molecule."""
+    return _count_matches(smiles, _COMPILED)
+
+
+def protecting_group_counts(smiles: Optional[str]) -> Dict[str, int]:
+    """Count of each protecting group (Boc, Cbz, Fmoc, acetyl) in a molecule."""
+    return _count_matches(smiles, _PROTECTING_GROUP_COMPILED)
+
+
 def functional_group_delta(smiles_a: Optional[str], smiles_b: Optional[str]) -> int:
-    """Сумарна кількість функціональних груп, чия кількість ЗМІНИЛАСЬ між
-    молекулою A і молекулою B (сума модулів різниць по всіх патернах) --
-    проксі для "скільки функціональних груп змінилось за цей крок".
-    Якщо ця сума > 2, крок підозріло змінює забагато відразу для
-    однієї реалістичної реакції."""
+    """Total change in group counts between two molecules (one group swapped for another counts 2)."""
     ca = functional_group_counts(smiles_a)
     cb = functional_group_counts(smiles_b)
     return sum(abs(ca[name] - cb.get(name, 0)) for name in ca)
 
 
 def has_nitrogen_source(smiles: Optional[str]) -> bool:
-    """Чи відповідає молекула одному з відомих азотодонорних
-    реагентів (NH3-подібний амін, гідразин, гідроксиламін, нітрат/
-    нітрит, нітрил-як-джерело-азоту)."""
-    if not smiles:
-        return False
-    mol = Chem.MolFromSmiles(smiles)
-    if mol is None:
-        return False
-    return any(
-        pattern is not None and mol.HasSubstructMatch(pattern)
-        for pattern in _NITROGEN_SOURCE_COMPILED
-    )
+    """True if the molecule can donate nitrogen (NH2/NH3, hydrazine, hydroxylamine, nitrate, nitrile)."""
+    return _matches_any(smiles, _NITROGEN_SOURCE_COMPILED)
+
+
+def has_dehalogenation_source(smiles: Optional[str]) -> bool:
+    """True if the molecule is a metal or hydride that can remove a halogen (Pd, Zn, Mg, Ni, Sn, BH4, AlH4)."""
+    return _matches_any(smiles, _DEHALOGENATION_SOURCE_COMPILED)

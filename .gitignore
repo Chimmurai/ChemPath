@@ -1,0 +1,27 @@
+# data bundle: large binary files, downloaded separately (see README, section Data)
+data/product/*
+!data/product/.gitkeep
+
+# Python / environments
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+
+# secrets and local settings
+.env
+.env.*
+*.key
+*.pem
+
+# logs and system files
+*.log
+*.lnk
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# author-only material (rules, build script, reference runs): never published
+_author/

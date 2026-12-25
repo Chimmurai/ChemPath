@@ -1,153 +1,94 @@
-"""
-Завантаження та надання доступу до config.yaml з будь-якого місця проєкту.
+"""Reads config.yaml.
 
-Використання:
-    from chempath.config import get_config
-    cfg = get_config()
-    print(cfg["search"]["max_path_length"])
+All parameters live in one file and the code has no default values of its own:
+if a key is missing the program stops and lists what is missing.
 """
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any, Dict, List
 
 import yaml
 
-_CONFIG_CACHE: Dict[str, Any] | None = None
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+CONFIG_PATH = PROJECT_ROOT / "config.yaml"
 
+PATH_KEYS = ("db_file", "graph_cache", "fingerprint_cache", "neural_embedding_cache")
+SCORING_WEIGHT_KEYS = (
+    "alpha_embedding_similarity", "beta_structural_similarity", "gamma_reaction_similarity",
+    "delta_path_length_penalty", "zeta_chemical_constraints", "theta_severity_score",
+)
 
-def find_project_root() -> Path:
-    here = Path(__file__).resolve().parent
-    for candidate in [here, *here.parents]:
-        if (candidate / "config.yaml").exists():
-            return candidate
-    return Path.cwd()
-
-
-PROJECT_ROOT = find_project_root()
-
-_LEGACY_PRODUCT_FILE_CANDIDATES: Dict[str, tuple] = {
-    "db_file": ("data/processed/chempath.sqlite3", "data/chempath.sqlite3"),
-    "graph_cache": ("data/processed/graph.gpickle", "data/graph.gpickle"),
-    "fingerprint_cache": ("data/processed/fingerprints.npz", "data/fingerprints.npz"),
-    "neural_embedding_cache": ("data/processed/neural_embeddings.npz", "data/neural_embeddings.npz"),
-    "neural_model_file": ("data/processed/autoencoder.pt", "data/autoencoder.pt"),
+# section -> keys the code reads (kept in sync with config.yaml by tests/test_public.py)
+REQUIRED_KEYS: Dict[str, tuple] = {
+    "paths": PATH_KEYS,
+    "embedding": ("blend_weight",),
+    "search": (
+        "max_path_length", "max_paths_returned", "min_paths_shown", "route_score_ratio_threshold",
+        "max_search_seconds", "max_yen_iterations", "max_hypothesis_search_seconds",
+        "hub_penalty", "element_loss_penalty",
+    ),
+    "scoring": SCORING_WEIGHT_KEYS + (
+        "eta_direct_path_bonus", "eta_direct_path_bonus_min_constraints", "eta_direct_path_bonus_min_severity",
+    ),
+    "chemrank_advanced": (
+        "a3_pair_mass_ratio_threshold", "a3_pair_carbon_ratio_threshold", "a3_min_shared_scaffold_atoms",
+        "a3_mcs_timeout_seconds", "c7_protecting_group_bonus", "severity_gate",
+        "oversized_intermediate_factor", "oversized_intermediate_offset", "b6_canonical_intermediate_bonus",
+    ),
+    "severity": (
+        "hard_block_severity", "scaffold_mismatch_severity", "combustion_intermediate_severity",
+        "oversized_intermediate_severity",
+    ),
+    "predict": (
+        "top_k_neighbors", "min_similarity", "max_hypotheses_per_gap", "max_hypothesis_hops",
+        "min_structural_overlap",
+    ),
+    "predict_confidence": (
+        "min_confidence_hard", "min_confidence_soft", "min_overlap_for_soft_band", "atom_balance_penalty",
+        "functional_group_penalty", "nitrogen_source_penalty", "dehalogenation_source_penalty",
+        "atom_balance_carbon_tolerance", "functional_group_delta_budget",
+    ),
 }
 
 
-def _resolve_product_file_path(key: str, configured_value: str) -> Path:
-    new_path = (PROJECT_ROOT / configured_value).resolve()
-    if new_path.exists():
-        return new_path
-    for legacy_relative in _LEGACY_PRODUCT_FILE_CANDIDATES.get(key, ()):
-        legacy_path = (PROJECT_ROOT / legacy_relative).resolve()
-        if legacy_path.exists():
-            print(
-                f"[config] {key}: файл знайдено за старим шляхом ({legacy_path}), "
-                f"а не в data/product/ -- працюю з ним напряму. Коли зручно, "
-                f"перекладіть у data/product/ вручну (не обов'язково -- це лише "
-                f"порада, старий шлях і далі підтримується)."
-            )
-            return legacy_path
-    return new_path
+class ConfigError(RuntimeError):
+    """config.yaml is missing, unreadable or incomplete."""
 
 
-def get_config(force_reload: bool = False) -> Dict[str, Any]:
-    global _CONFIG_CACHE
-    if _CONFIG_CACHE is not None and not force_reload:
-        return _CONFIG_CACHE
+def load_config(path: Path = CONFIG_PATH) -> Dict[str, Any]:
+    """Loads config.yaml, checks that every key the code needs is present and
+    turns the file paths into absolute paths (relative to the project folder)."""
+    path = Path(path)
+    if not path.is_file():
+        raise ConfigError(f"Не знайдено файл конфігурації: {path}")
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            cfg = yaml.safe_load(f)
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"config.yaml не читається як YAML: {exc}") from exc
+    if not isinstance(cfg, dict):
+        raise ConfigError("config.yaml порожній або має неправильний формат.")
 
-    config_path = PROJECT_ROOT / "config.yaml"
-    with open(config_path, "r", encoding="utf-8") as f:
-        cfg = yaml.safe_load(f)
+    missing: List[str] = []
+    for section, keys in REQUIRED_KEYS.items():
+        values = cfg.get(section)
+        if not isinstance(values, dict):
+            missing.append(f"{section} (весь розділ)")
+            continue
+        missing.extend(f"{section}.{key}" for key in keys if key not in values)
+    if missing:
+        raise ConfigError("У config.yaml бракує ключів: " + ", ".join(missing))
 
-    for key, value in cfg.get("paths", {}).items():
-        cfg["paths"][key] = str((PROJECT_ROOT / value).resolve())
-
-    for key in _LEGACY_PRODUCT_FILE_CANDIDATES:
-        if key in cfg.get("paths", {}):
-            cfg["paths"][key] = str(_resolve_product_file_path(key, cfg["paths"][key]))
-
-    _CONFIG_CACHE = cfg
+    for key in PATH_KEYS:
+        cfg["paths"][key] = str((PROJECT_ROOT / cfg["paths"][key]).resolve())
     return cfg
 
 
-def resolve_path(relative_or_key: str) -> Path:
-    p = Path(relative_or_key)
-    if p.is_absolute():
-        return p
-    return (PROJECT_ROOT / p).resolve()
-
-
-def ensure_dirs():
-    cfg = get_config()
-    for key in ("data_dir", "raw_dir", "curated_dir", "product_dir", "processed_dir"):
-        if key in cfg["paths"]:
-            Path(cfg["paths"][key]).mkdir(parents=True, exist_ok=True)
-
-_SCORING_WEIGHT_KEYS = (
-    "alpha_embedding_similarity", "beta_structural_similarity", "gamma_reaction_similarity",
-    "delta_path_length_penalty", "epsilon_reaction_frequency", "zeta_chemical_constraints",
-    "theta_severity_score",
-)
-_SCORING_BONUS_KEYS = ("eta_direct_path_bonus", "eta_direct_path_bonus_min_constraints")
-
-_RANGE_CHECKS: tuple = (
-    ("embedding.neural.blend_weight", "embedding.neural.blend_weight", 0.0, 1.0),
-    ("severity.hard_block_severity", "severity.hard_block_severity", 0.0, 1.0),
-    ("severity.scaffold_mismatch_severity", "severity.scaffold_mismatch_severity", 0.0, 1.0),
-    ("severity.combustion_intermediate_severity", "severity.combustion_intermediate_severity", 0.0, 1.0),
-    ("chemrank_advanced.a3_pair_mass_ratio_threshold",
-     "chemrank_advanced.a3_pair_mass_ratio_threshold", 0.0, 1.0),
-    ("chemrank_advanced.a3_pair_carbon_ratio_threshold",
-     "chemrank_advanced.a3_pair_carbon_ratio_threshold", 0.0, 1.0),
-    ("predict_confidence.min_confidence_hard", "predict_confidence.min_confidence_hard", 0.0, 1.0),
-    ("predict_confidence.min_confidence_soft", "predict_confidence.min_confidence_soft", 0.0, 1.0),
-    ("layers.hypothesis_layer_cap", "layers.hypothesis_layer_cap", 0.0, 1.0),
-)
-
-
-def _dig(cfg: Dict[str, Any], dotted_path: str):
-    node: Any = cfg
-    for part in dotted_path.split("."):
-        if not isinstance(node, dict) or part not in node:
-            return None
-        node = node[part]
-    return node
-
-
-def validate_config(cfg: Dict[str, Any] | None = None, tolerance: float = 0.02) -> List[str]:
-    cfg = cfg if cfg is not None else get_config()
-    warnings: List[str] = []
-
-    scoring = cfg.get("scoring", {}) or {}
-    if scoring:
-        total_weight = sum(float(scoring.get(k, 0.0)) for k in _SCORING_WEIGHT_KEYS)
-        if abs(total_weight - 1.0) > tolerance:
-            present = ", ".join(f"{k}={scoring.get(k)}" for k in _SCORING_WEIGHT_KEYS if k in scoring)
-            warnings.append(
-                f"scoring: сума 7 компонентів Score (alpha..theta) = {total_weight:.3f}, "
-                f"очікується ~1.0 (допуск ±{tolerance}) -- ChemRank лишається робочим, але "
-                f"підсумковий total більше НЕ в звичному діапазоні [0,1]. Поточні значення: {present}"
-            )
-        for key in _SCORING_WEIGHT_KEYS + _SCORING_BONUS_KEYS:
-            if key in scoring and not (0.0 <= float(scoring[key]) <= 1.0):
-                warnings.append(
-                    f"scoring.{key} = {scoring[key]} -- поза очікуваним діапазоном [0, 1] "
-                    f"(можливо, зайвий нуль чи кома не там)."
-                )
-
-    for cfg_path, label, lo, hi in _RANGE_CHECKS:
-        value = _dig(cfg, cfg_path)
-        if value is None:
-            continue
-        try:
-            value = float(value)
-        except (TypeError, ValueError):
-            warnings.append(f"{label} = {value!r} -- очікувалось число, не {type(value).__name__}.")
-            continue
-        if not (lo <= value <= hi):
-            warnings.append(f"{label} = {value} -- поза очікуваним діапазоном [{lo}, {hi}].")
-
-    return warnings
+def config_warnings(cfg: Dict[str, Any], tolerance: float = 0.02) -> List[str]:
+    """Non-fatal remarks: the six ChemRank weights should sum to about 1."""
+    total = sum(float(cfg["scoring"][key]) for key in SCORING_WEIGHT_KEYS)
+    if abs(total - 1.0) > tolerance:
+        return [f"scoring: сума шести ваг = {total:.3f}, очікується близько 1.0 "
+                f"(оцінка маршруту вийде за межі [0, 1])."]
+    return []
